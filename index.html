@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>OMR com Máscara de 40 Bolinhas</title>
+<script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+<style>
+body { 
+    text-align:center; 
+    font-family:Arial; 
+    background:#111;
+    color:white;
+}
+#camera-container { 
+    position:relative; 
+    display:inline-block; 
+}
+video { 
+    max-width:95vw; 
+}
+#overlayCanvas {
+    position:absolute;
+    left:0;
+    top:0;
+}
+button { 
+    padding:12px 25px; 
+    margin:15px; 
+    font-size:16px;
+}
+</style>
+</head>
+<body>
+
+<h2>Leitor OMR - 10 Questões</h2>
+
+<div id="camera-container">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="overlayCanvas"></canvas>
+</div>
+
+<br>
+<button onclick="capturar()">Capturar</button>
+<canvas id="canvas" style="display:none;"></canvas>
+
+<div id="resultado"></div>
+
+<script>
+
+const QUESTOES = 10;
+const ALTERNATIVAS = 4;
+
+// Exemplo de gabarito
+const gabarito = [0,1,2,3,0,1,2,3,0,1];
+
+let video = document.getElementById("video");
+let overlay = document.getElementById("overlayCanvas");
+let ctxOverlay = overlay.getContext("2d");
+let canvas = document.getElementById("canvas");
+
+// Abrir câmera
+navigator.mediaDevices.getUserMedia({ 
+    video:{ facingMode:"environment" }
+})
+.then(stream => {
+    video.srcObject = stream;
+});
+
+// Ajustar overlay quando vídeo carregar
+video.addEventListener("loadedmetadata", ()=>{
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+    desenharMascara();
+});
+
+function desenharMascara(){
+
+    ctxOverlay.clearRect(0,0,overlay.width,overlay.height);
+
+    // Área mais compacta e centralizada
+    let areaW = overlay.width * 0.5;
+    let areaH = overlay.height * 0.7;
+
+    let startX = (overlay.width - areaW)/2;
+    let startY = (overlay.height - areaH)/2;
+
+    let cellW = areaW / ALTERNATIVAS;
+    let cellH = areaH / QUESTOES;
+
+    // Bolinhas maiores
+    let radius = Math.min(cellW,cellH) * 0.38;
+
+    ctxOverlay.strokeStyle = "lime";
+    ctxOverlay.lineWidth = 2;
+
+    for(let q=0;q<QUESTOES;q++){
+        for(let a=0;a<ALTERNATIVAS;a++){
+
+            let cx = startX + a*cellW + cellW/2;
+            let cy = startY + q*cellH + cellH/2;
+
+            ctxOverlay.beginPath();
+            ctxOverlay.arc(cx,cy,radius,0,2*Math.PI);
+            ctxOverlay.stroke();
+        }
+    }
+}
+
+function capturar(){
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    let ctx = canvas.getContext("2d");
+    ctx.drawImage(video,0,0);
+
+    processarImagem();
+}
+
+function processarImagem(){
+
+    let src = cv.imread(canvas);
+    let gray = new cv.Mat();
+    cv.cvtColor(src,gray,cv.COLOR_RGBA2GRAY);
+
+    let thresh = new cv.Mat();
+    cv.adaptiveThreshold(
+        gray,
+        thresh,
+        255,
+        cv.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv.THRESH_BINARY_INV,
+        11,
+        2
+    );
+
+    let respostas = [];
+
+    let areaW = src.cols * 0.5;
+    let areaH = src.rows * 0.7;
+
+    let startX = (src.cols - areaW)/2;
+    let startY = (src.rows - areaH)/2;
+
+    let cellW = areaW / ALTERNATIVAS;
+    let cellH = areaH / QUESTOES;
+
+    let radius = Math.min(cellW,cellH) * 0.38;
+
+    for(let q=0;q<QUESTOES;q++){
+
+        let melhor = -1;
+        let maiorDensidade = 0;
+
+        for(let a=0;a<ALTERNATIVAS;a++){
+
+            let cx = startX + a*cellW + cellW/2;
+            let cy = startY + q*cellH + cellH/2;
+
+            let x = Math.floor(cx - radius);
+            let y = Math.floor(cy - radius);
+            let size = Math.floor(radius*2);
+
+            let roi = thresh.roi(new cv.Rect(x,y,size,size));
+
+            let pixels = cv.countNonZero(roi);
+            let densidade = pixels/(size*size);
+
+            if(densidade > maiorDensidade){
+                maiorDensidade = densidade;
+                melhor = a;
+            }
+
+            roi.delete();
+        }
+
+        respostas.push(melhor);
+    }
+
+    comparar(respostas);
+
+    src.delete();
+    gray.delete();
+    thresh.delete();
+}
+
+function comparar(respostas){
+
+    let acertos = 0;
+
+    respostas.forEach((r,i)=>{
+        if(r===gabarito[i]) acertos++;
+    });
+
+    document.getElementById("resultado").innerHTML =
+        "<br><strong>Respostas detectadas:</strong> "+respostas.join(", ") +
+        "<br><strong>Acertos:</strong> "+acertos+"/"+QUESTOES;
+}
+
+</script>
+
+</body>
+</html>
